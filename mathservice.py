@@ -322,42 +322,120 @@ class SolveResult:
     error: Optional[str] = None
 
 
-def _bisect(f: Callable[[float], float], a: float, b: float, tol: float = 1e-12, iters: int = 200) -> Optional[float]:
-    fa, fb = f(a), f(b)
-    if fa == 0: return a
-    if fb == 0: return b
-    if fa * fb > 0: return None
+def _safe_function_value(f: Callable[[float], float], x: float) -> Optional[float]:
+    try:
+        value = f(x)
+        return value if math.isfinite(value) else None
+    except (MathError, ArithmeticError, ValueError, OverflowError):
+        return None
+
+
+def _bisect(
+    f: Callable[[float], float],
+    a: float,
+    b: float,
+    tol: float = 1e-12,
+    residual_tol: float = 1e-8,
+    iters: int = 200
+) -> Optional[float]:
+    fa = _safe_function_value(f, a)
+    fb = _safe_function_value(f, b)
+    if fa is None or fb is None:
+        return None
+    if abs(fa) <= residual_tol:
+        return a
+    if abs(fb) <= residual_tol:
+        return b
+    if not ((fa < 0 < fb) or (fb < 0 < fa)):
+        return None
+
     for _ in range(iters):
-        m = (a + b) / 2
-        fm = f(m)
-        if abs(fm) < tol: return m
-        if fa * fm < 0:
-            b, fb = m, fm
+        middle = (a + b) / 2.0
+        fm = _safe_function_value(f, middle)
+        if fm is None:
+            return None
+        if abs(fm) <= residual_tol or abs(b - a) <= tol:
+            return middle
+        if (fa < 0 < fm) or (fm < 0 < fa):
+            b, fb = middle, fm
         else:
-            a, fa = m, fm
-    return (a + b) / 2
+            a, fa = middle, fm
+
+    candidate = (a + b) / 2.0
+    residual = _safe_function_value(f, candidate)
+    return candidate if residual is not None and abs(residual) <= residual_tol else None
+
+
+def _minimize_absolute(
+    f: Callable[[float], float],
+    a: float,
+    b: float,
+    iters: int = 80
+) -> Optional[float]:
+    """Find a local minimum of |f| to detect roots that do not cross zero."""
+    ratio = (math.sqrt(5.0) - 1.0) / 2.0
+    left = b - ratio * (b - a)
+    right = a + ratio * (b - a)
+    left_value = _safe_function_value(f, left)
+    right_value = _safe_function_value(f, right)
+    left_abs = abs(left_value) if left_value is not None else math.inf
+    right_abs = abs(right_value) if right_value is not None else math.inf
+
+    for _ in range(iters):
+        if left_abs <= right_abs:
+            b, right, right_abs = right, left, left_abs
+            left = b - ratio * (b - a)
+            value = _safe_function_value(f, left)
+            left_abs = abs(value) if value is not None else math.inf
+        else:
+            a, left, left_abs = left, right, right_abs
+            right = a + ratio * (b - a)
+            value = _safe_function_value(f, right)
+            right_abs = abs(value) if value is not None else math.inf
+
+    candidate = (a + b) / 2.0
+    value = _safe_function_value(f, candidate)
+    return candidate if value is not None and abs(value) <= 1e-8 else None
 
 
 def _scan_roots(f: Callable[[float], float], lo: float, hi: float, n: int = 1000) -> List[float]:
+    if not math.isfinite(lo) or not math.isfinite(hi) or lo >= hi:
+        raise SolveError("Некорректный интервал поиска корней")
+    if n < 2:
+        raise SolveError("Число точек поиска должно быть не меньше двух")
+
+    xs = [lo + (hi - lo) * i / n for i in range(n + 1)]
+    ys = [_safe_function_value(f, x) for x in xs]
     roots: List[float] = []
-    prev_x = lo
-    prev_y = f(prev_x)
-    for i in range(1, n + 1):
-        x = lo + (hi - lo) * i / n
-        y = f(x)
-        if prev_y == 0:
-            roots.append(prev_x)
-        elif y == 0:
-            roots.append(x)
-        elif prev_y * y < 0:
-            r = _bisect(f, prev_x, x)
-            if r is not None: roots.append(r)
-        prev_x, prev_y = x, y
-    uniq: List[float] = []
-    for r in roots:
-        if not any(abs(r - u) < 1e-9 for u in uniq):
-            uniq.append(r)
-    return uniq
+
+    for i, value in enumerate(ys):
+        if value is not None and abs(value) <= 1e-12:
+            roots.append(xs[i])
+
+    for i in range(n):
+        left_value, right_value = ys[i], ys[i + 1]
+        if left_value is None or right_value is None:
+            continue
+        if (left_value < 0 < right_value) or (right_value < 0 < left_value):
+            root = _bisect(f, xs[i], xs[i + 1])
+            if root is not None:
+                roots.append(root)
+
+    # Tangential/even-multiplicity roots do not change the sign of f.
+    for i in range(1, n):
+        before, current, after = ys[i - 1], ys[i], ys[i + 1]
+        if before is None or current is None or after is None:
+            continue
+        if abs(current) <= abs(before) and abs(current) <= abs(after):
+            root = _minimize_absolute(f, xs[i - 1], xs[i + 1])
+            if root is not None:
+                roots.append(root)
+
+    unique: List[float] = []
+    for root in sorted(roots):
+        if not any(abs(root - existing) < 1e-7 for existing in unique):
+            unique.append(root)
+    return unique
 
 
 def solve_equation(eq: str, var: str = "x", lo: float = -100, hi: float = 100) -> SolveResult:
@@ -575,6 +653,16 @@ class TestEquation(unittest.TestCase):
         r = solve_equation("x^2-4=0", lo=-10, hi=10)
         self.assertTrue(any(abs(s - 2) < 1e-6 for s in r.solutions))
         self.assertTrue(any(abs(s + 2) < 1e-6 for s in r.solutions))
+
+    def test_tangent_root_without_sign_change(self):
+        r = solve_equation("(x-0.05)^2=0", lo=-1, hi=1)
+        self.assertIsNone(r.error)
+        self.assertTrue(any(abs(s - 0.05) < 1e-6 for s in r.solutions))
+
+    def test_does_not_treat_pole_as_root(self):
+        r = solve_equation("1/x=0", lo=-1, hi=1)
+        self.assertIsNone(r.error)
+        self.assertEqual(r.solutions, [])
 
 
 class TestInequality(unittest.TestCase):
