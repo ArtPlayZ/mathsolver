@@ -226,6 +226,8 @@ class Parser:
         if t.kind == "FRAC":
             self.next()
             num, den = t.value.split("/")
+            if int(den) == 0:
+                raise CalcError("Деление на ноль")
             return NumberNode(Frac(Fraction(int(num), int(den))))
         if t.kind == "IDENT":
             name = self.next().value
