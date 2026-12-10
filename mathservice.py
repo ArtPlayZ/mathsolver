@@ -657,9 +657,9 @@ class TestEquation(unittest.TestCase):
         self.assertTrue(any(abs(s + 2) < 1e-6 for s in r.solutions))
 
     def test_tangent_root_without_sign_change(self):
-        r = solve_equation("(x-0.05)^2=0", lo=-1, hi=1)
+        r = solve_equation("(x-0.0505)^2=0", lo=-1, hi=1)
         self.assertIsNone(r.error)
-        self.assertTrue(any(abs(s - 0.05) < 1e-6 for s in r.solutions))
+        self.assertTrue(any(abs(s - 0.0505) < 1e-6 for s in r.solutions))
 
     def test_does_not_treat_pole_as_root(self):
         r = solve_equation("1/x=0", lo=-1, hi=1)
