@@ -23,4 +23,4 @@ jobs:
           python-version: "3.x"
 
       - name: Run unit tests
-        run: python -m unittest mathservice -v
+        run: python -m unittest mathservice calculator -v
