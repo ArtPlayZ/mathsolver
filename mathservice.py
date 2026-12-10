@@ -259,20 +259,36 @@ class Sandbox:
         if isinstance(node, BinaryNode):
             l = self.eval(node.left, env)
             r = self.eval(node.right, env)
-            if node.op == "+": return l + r
-            if node.op == "-": return l - r
-            if node.op == "*": return l * r
-            if node.op == "/":
-                if r == 0: raise SolveError("Деление на ноль")
-                return l / r
-            if node.op == "%": return math.fmod(l, r)
-            if node.op == "^": return l ** r
-            raise SolveError(f"Оператор {node.op}")
+            try:
+                if node.op == "+": result = l + r
+                elif node.op == "-": result = l - r
+                elif node.op == "*": result = l * r
+                elif node.op == "/":
+                    if r == 0: raise SolveError("Деление на ноль")
+                    result = l / r
+                elif node.op == "%":
+                    if r == 0: raise SolveError("Деление на ноль")
+                    result = math.fmod(l, r)
+                elif node.op == "^": result = l ** r
+                else: raise SolveError(f"Оператор {node.op}")
+            except SolveError:
+                raise
+            except (ArithmeticError, ValueError, TypeError) as exc:
+                raise SolveError(f"Ошибка вычисления: {exc}") from exc
+            if isinstance(result, complex) or not math.isfinite(result):
+                raise SolveError("Результат не является конечным вещественным числом")
+            return result
         if isinstance(node, CallNode):
             if node.name not in self.ALLOWED_FUNCS:
                 raise SolveError(f"Функция {node.name} не разрешена")
             args = [self.eval(a, env) for a in node.args]
-            return self.ALLOWED_FUNCS[node.name](*args)
+            try:
+                result = self.ALLOWED_FUNCS[node.name](*args)
+            except (ArithmeticError, ValueError, TypeError) as exc:
+                raise SolveError(f"Ошибка функции {node.name}: {exc}") from exc
+            if isinstance(result, complex) or not math.isfinite(result):
+                raise SolveError("Результат не является конечным вещественным числом")
+            return result
         if isinstance(node, CompareNode):
             vals = [self.eval(o, env) for o in node.operands]
             for op, a, b in zip(node.ops, vals, vals[1:]):
