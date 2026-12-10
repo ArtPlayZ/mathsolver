@@ -354,8 +354,10 @@ def _bisect(
         fm = _safe_function_value(f, middle)
         if fm is None:
             return None
-        if abs(fm) <= residual_tol or abs(b - a) <= tol:
+        if abs(fm) <= residual_tol:
             return middle
+        if abs(b - a) <= tol:
+            return None
         if (fa < 0 < fm) or (fm < 0 < fa):
             b, fb = middle, fm
         else:
