@@ -32,7 +32,7 @@ python mathservice.py plot "sin(x)"
 ## Тесты
 
 ```bash
-python -m unittest mathservice -v
+python -m unittest mathservice calculator -v
 ```
 
 ## Ограничения
