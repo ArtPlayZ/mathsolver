@@ -47,7 +47,7 @@ TOKEN_RE = re.compile(
     (?P<WS>\s+)
   | (?P<NUM>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)
   | (?P<IDENT>[A-Za-z_][A-Za-z_0-9]*)
-  | (?P<OP>\*\*|[+\-*/^%<>=!])
+  | (?P<OP>\*\*|<=|>=|==|!=|[+\-*/^%<>=!])
   | (?P<LPAREN>\()
   | (?P<RPAREN>\))
   | (?P<LBRACK>\[)
@@ -457,6 +457,16 @@ def _coeffs_from_ast(node: Node, vars_: List[str]) -> Tuple[float, float]:
     c0 = sb.eval(node, base)
     c1 = sb.eval(node, {**base, vars_[0]: 1.0}) - c0
     c2 = sb.eval(node, {**base, vars_[1]: 1.0}) - c0
+
+    # Reject nonlinear expressions instead of silently treating them as linear.
+    probes = ((2.0, 3.0), (-1.0, 2.0), (0.5, -2.0))
+    for x_value, y_value in probes:
+        env = {**base, vars_[0]: x_value, vars_[1]: y_value}
+        actual = sb.eval(node, env)
+        expected = c0 + c1 * x_value + c2 * y_value
+        if not math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9):
+            raise SolveError("Система содержит нелинейное уравнение")
+
     return c1, c2
 
 
@@ -520,6 +530,11 @@ class TestParser(unittest.TestCase):
         n = Parser(tokenize("x<3")).parse()
         self.assertIsInstance(n, CompareNode)
 
+    def test_compound_comparisons(self):
+        for expression in ("x<=3", "x>=3", "x==3", "x!=3"):
+            with self.subTest(expression=expression):
+                self.assertIsInstance(Parser(tokenize(expression)).parse(), CompareNode)
+
 
 class TestSandbox(unittest.TestCase):
     def test_eval(self):
@@ -560,6 +575,10 @@ class TestSystem(unittest.TestCase):
         sol = r.solutions[0]
         self.assertAlmostEqual(sol["x"], 2, places=6)
         self.assertAlmostEqual(sol["y"], 1, places=6)
+
+    def test_rejects_nonlinear_equations(self):
+        r = solve_system(["x^2+y=3", "x-y=1"], ["x", "y"])
+        self.assertIsNotNone(r.error)
 
 
 class TestPlot(unittest.TestCase):
