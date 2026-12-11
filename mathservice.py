@@ -586,15 +586,36 @@ def plot_series(expr: str, var: str = "x", lo: float = -10, hi: float = 10, n: i
 # 10. API-КАРКАС (микросервис; заменить на FastAPI/uvicorn)
 # ===========================================================================
 def api_handle(action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    if action == "solve_equation":
-        return _as_dict(solve_equation(payload["eq"], payload.get("var", "x")))
-    if action == "solve_inequality":
-        return _as_dict(solve_inequality(payload["ineq"], payload.get("var", "x")))
-    if action == "solve_system":
-        return _as_dict(solve_system(payload["equations"], payload["vars"]))
-    if action == "plot":
-        return {"ok": True, "data": plot_series(payload["expr"], payload.get("var", "x"))}
-    return {"ok": False, "error": "unknown action"}
+    """Small, validated adapter used by the local web application."""
+    def interval() -> Tuple[float, float]:
+        lo = float(payload.get("lo", -10))
+        hi = float(payload.get("hi", 10))
+        if not math.isfinite(lo) or not math.isfinite(hi) or lo >= hi:
+            raise SolveError("Некорректный диапазон: левая граница должна быть меньше правой")
+        if abs(lo) > 1_000_000 or abs(hi) > 1_000_000:
+            raise SolveError("Границы диапазона не должны превышать 1 000 000 по модулю")
+        return lo, hi
+
+    try:
+        if action == "solve_equation":
+            lo, hi = interval()
+            return _as_dict(solve_equation(payload["eq"], payload.get("var", "x"), lo, hi))
+        if action == "solve_inequality":
+            lo, hi = interval()
+            n = max(100, min(int(payload.get("n", 2000)), 20000))
+            return _as_dict(solve_inequality(payload["ineq"], payload.get("var", "x"), lo, hi, n))
+        if action == "solve_system":
+            equations, variables = payload["equations"], payload["vars"]
+            if len(equations) != 2 or len(variables) != 2:
+                raise SolveError("Пока поддерживаются системы из двух уравнений с двумя переменными")
+            return _as_dict(solve_system(equations, variables))
+        if action == "plot":
+            lo, hi = interval()
+            n = max(50, min(int(payload.get("n", 500)), 2000))
+            return {"ok": True, "data": plot_series(payload["expr"], payload.get("var", "x"), lo, hi, n)}
+        return {"ok": False, "error": "Неизвестная операция"}
+    except (KeyError, TypeError, ValueError, MathError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def _as_dict(r: SolveResult) -> Dict[str, Any]:
